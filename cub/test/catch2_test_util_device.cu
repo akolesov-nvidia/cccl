@@ -5,15 +5,21 @@
 #include <cub/util_device.cuh>
 #include <cub/util_macro.cuh>
 
-#include <thrust/detail/raw_pointer_cast.h>
+#include <thrust/detail/preprocessor.h>
 #include <thrust/device_vector.h>
+#include <thrust/memory.h>
 
 #include <cuda/devices>
-#include <cuda/std/__algorithm/find_if.h>
+#include <cuda/std/algorithm>
 #include <cuda/std/array>
+
+#include <algorithm>
+#include <cstddef>
+#include <vector>
 
 #include "catch2_test_launch_helper.h"
 #include "cub_test_macros.h"
+#include <c2h/catch2_test_helper.h>
 
 CUB_NAMESPACE_BEGIN
 
@@ -140,7 +146,7 @@ template <int SelectedPolicyCc, int... CcList>
 struct check
 {
   static_assert(((SelectedPolicyCc == CcList * CUDA_SM_LIST_SCALE) || ...));
-  using type = cudaError_t;
+  using type _CCCL_NODEBUG = cudaError_t;
 };
 
 struct closure_all
@@ -294,7 +300,7 @@ __global__ void test_max_potential_dynamic_smem_bytes_kernel()
   asm volatile(".shared .align 1 .b8 static_smem[4096];");
 }
 
-#if defined(CUB_RDC_ENABLED)
+#ifdef CUB_RDC_ENABLED
 __global__ void test_max_potential_dynamic_smem_bytes_device(int* result)
 {
   // Just compile on device.

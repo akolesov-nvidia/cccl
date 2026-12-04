@@ -15,7 +15,7 @@
 
 #include <cuda/std/__bit/countl.h> // countl_zero for the float-denormal head in __fpmp2_to_double
 
-#if defined(_CCCL_IMPLICIT_SYSTEM_HEADER_GCC)
+#ifdef _CCCL_IMPLICIT_SYSTEM_HEADER_GCC
 #  pragma GCC system_header
 #elif defined(_CCCL_IMPLICIT_SYSTEM_HEADER_CLANG)
 #  pragma clang system_header
@@ -38,7 +38,7 @@
 #include <cuda/std/__cccl/prologue.h>
 
 _CCCL_BEGIN_NAMESPACE_CUDA
-#if !(defined _CCCL_FPMP_USE_LIB)
+#ifndef _CCCL_FPMP_USE_LIB
 /*
  * --------------------------------------------------------------------
  * Conversion operations
@@ -88,7 +88,8 @@ _CCCL_BEGIN_NAMESPACE_CUDA
 // When CCCL_FPMP_OPTIMIZED_DOUBLE_TO_FPMP == 0 or FpType != float:
 //   Uses the standard cast-based approach:
 //     hi = (FpType)x;  lo = (FpType)(x - (double)hi);
-//   This relies on two FP64 operations (cast + subtract).
+//   This relies on two FP64 operations (cast + subtract). lo is zero where
+//   hi is not finite, as on the integer path.
 //
 // IEEE 754 bit layout reference:
 //   double (64-bit): [1 sign][11 exponent][52 mantissa]
@@ -223,7 +224,7 @@ _CCCL_FPMP_CORE_API void __internal_fpmp2_from_double(const double __x, _FpType*
           {
             const float __tn = (static_cast<float>((int32_t) __ar) * 0x1p-53f)
                              * ::cuda::std::bit_cast<float>((uint32_t) (__f_exp + 1) << 23);
-            __lo_bits = __tneg | ::cuda::std::bit_cast<uint32_t>(__tn);
+            __lo_bits        = __tneg | ::cuda::std::bit_cast<uint32_t>(__tn);
           }
           else
           {
@@ -381,18 +382,13 @@ _CCCL_FPMP_CORE_API void __internal_fpmp2_from_double(const double __x, _FpType*
   }
   else
   {
-    // Non-optimized path: two FP64 operations (cast + subtract). Where x is
-    // already representable (+-0, +-inf included) or hi has overflowed, the
-    // tail is a zero (with hi's sign for +-0) rather than x - hi, which was
-    // inf - inf = NaN for the infinities, -inf past the float range and +0
-    // for -0.
-    *__res_hi = static_cast<_FpType>(__x);
-    {
-      const double __hi_d = static_cast<double>(*__res_hi);
-      const bool __exact  = (__x == __hi_d) || (__hi_d - __hi_d != 0.0); /* representable, or overflowed to +-inf */
-      *__res_lo           = __exact ? ((__x == 0.0) ? *__res_hi : _FpType(0)) /* +-0 keeps its sign */
-                                    : static_cast<_FpType>(__x - __hi_d);
-    }
+    // Non-optimized path: two FP64 operations (cast + subtract). Where the high limb is not
+    // finite (x is infinite, NaN, or beyond FLT_MAX) the difference is NaN or an infinity of
+    // the opposite sign; the low limb is zero there, as on the optimized path.
+    *__res_hi         = static_cast<_FpType>(__x);
+    const _FpType __d = static_cast<_FpType>(__x - static_cast<double>(*__res_hi));
+    *__res_lo =
+      (::cuda::__fpmp_internal_fabs(*__res_hi) <= (::cuda::std::numeric_limits<_FpType>::max)()) ? __d : _FpType(0);
   }
 #  endif // !_CCCL_FPMP_USE_OPT_FROM_DOUBLE == 1
 } // __internal_fpmp2_from_double
