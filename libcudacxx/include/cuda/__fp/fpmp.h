@@ -790,7 +790,7 @@ public:
     }
     else
     {
-      return ::cuda::__fpmp2_to_double<_FpType>(__mp2_hi_, __mp2_lo_);
+      return ::cuda::__fpmp2_to_double(__mp2_hi_, __mp2_lo_);
     }
   }
   _CCCL_TEMPLATE(typename _Up = _FpType)
@@ -803,7 +803,7 @@ public:
     }
     else
     {
-      return ::cuda::__fpmp2_to_double<_FpType>(__mp2_hi_, __mp2_lo_);
+      return ::cuda::__fpmp2_to_double(__mp2_hi_, __mp2_lo_);
     }
   }
   _CCCL_TEMPLATE(typename _Up = _FpType)
@@ -816,7 +816,7 @@ public:
     }
     else
     {
-      return ::cuda::__fpmp2_to_double<_FpType>(__mp2_hi_, __mp2_lo_);
+      return ::cuda::__fpmp2_to_double(__mp2_hi_, __mp2_lo_);
     }
   }
   _CCCL_TEMPLATE(typename _Up = _FpType)
@@ -829,7 +829,7 @@ public:
     }
     else
     {
-      return ::cuda::__fpmp2_to_double<_FpType>(__mp2_hi_, __mp2_lo_);
+      return ::cuda::__fpmp2_to_double(__mp2_hi_, __mp2_lo_);
     }
   }
 
@@ -1360,7 +1360,7 @@ private:
       }
       else
       {
-        ::cuda::__fpmp2_from_double<_FpType>(__d, &__hi, &__lo);
+        ::cuda::__fpmp2_from_double(__d, &__hi, &__lo);
       }
       return fpmp2{__hi, __lo};
     }

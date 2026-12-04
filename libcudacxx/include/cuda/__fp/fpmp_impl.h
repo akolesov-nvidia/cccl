@@ -707,7 +707,6 @@ _CCCL_HOST_DEVICE_API _CCCL_FORCEINLINE int32_t __fpmp_fp2int_rz(float __x) noex
  * (ties away from zero), so a half-integer rounds the same way on both sides. */
 _CCCL_HOST_DEVICE_API _CCCL_FORCEINLINE int32_t __fpmp_fp2int_rn(float __x) noexcept
 {
-  // rintf, not roundf: ties to even on the host as __float2int_rn rounds on the device
   NV_IF_ELSE_TARGET(NV_IS_DEVICE, (return ::__float2int_rn(__x);), (return static_cast<int32_t>(::rintf(__x));))
 }
 _CCCL_HOST_DEVICE_API _CCCL_FORCEINLINE uint32_t __fpmp_fp2uint_rz(float __x) noexcept
@@ -895,7 +894,6 @@ _CCCL_HOST_DEVICE_API _CCCL_FORCEINLINE int32_t __fpmp_fp2int_rz(double __x) noe
 }
 _CCCL_HOST_DEVICE_API _CCCL_FORCEINLINE int32_t __fpmp_fp2int_rn(double __x) noexcept
 {
-  // rint, not round: ties to even on the host as __double2int_rn rounds on the device
   NV_IF_ELSE_TARGET(
     NV_IS_DEVICE, (return ::__double2int_rn(__x);), (return static_cast<int32_t>(::cuda::std::rint(__x));))
 }

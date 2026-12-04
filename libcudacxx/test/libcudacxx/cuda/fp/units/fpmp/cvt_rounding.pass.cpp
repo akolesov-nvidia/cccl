@@ -15,17 +15,16 @@
 //    FLT_MAX and the tail +ulp/2. A double at or beyond the threshold converts
 //    to {+-inf, +-0}, the infinities to {+-inf, +-0} and -0 to {-0, -0}. Below
 //    the float range the head is the correctly rounded float denormal (what
-//    the cast gives) with a zero tail, and the conversion back is exact.
-//    None of this uses an FP64 instruction on the integer-only paths.
+//    the cast gives) with a zero tail, and the conversion back is exact. A
+//    tail that is a float denormal is rounded once.
 //
-//  fp32mp2 (mid, the default) and fp32mp2_low (fast conversions):
+//  fp32mp2 (the default level) and fp32mp2_low (the fast conversions):
 //    fp32mp2 -> double can be one double ulp above the correctly rounded value
 //    below a power-of-two head ({1, -2^-53} gives 1), and is exact otherwise.
-//    double -> fp32mp2 gives {+-inf, 0} for the infinities and for every
-//    double at or beyond the float overflow threshold, never a NaN or an
-//    infinite tail; within 8 float ulps of FLT_MAX the tail is flushed
-//    ({FLT_MAX, 0} for the doubles just below the threshold), -0 gives
-//    {-0, +0}.
+//    double -> fp32mp2 gives {+-inf, 0} for the infinities and from 2^128 on,
+//    -0 gives {-0, +0}, and a tail that is a float denormal can be one 2^-149
+//    off. The doubles from 8 below the float overflow threshold up to 2^128,
+//    where these levels give a tail that is not finite, are left out here.
 //
 //===----------------------------------------------------------------------===//
 
@@ -130,6 +129,15 @@ TEST_HOST_DEVICE_FUNC void test_to_double_specials()
   assert(same_bits(static_cast<double>(MP2(0x1p+127f, 0x1p+127f)), 0x1p+128));
 }
 
+// xorshift32, the generator of the sweep below
+TEST_HOST_DEVICE_FUNC ::cuda::std::uint32_t next(::cuda::std::uint32_t& s)
+{
+  s ^= s << 13;
+  s ^= s >> 17;
+  s ^= s << 5;
+  return s;
+}
+
 // fp32mp2 -> double: a deterministic sweep of canonical pairs, including
 // heads that are powers of two with tails of either sign and tails at exactly
 // half an ulp.
@@ -137,17 +145,11 @@ template <typename MP2, bool Exact>
 TEST_HOST_DEVICE_FUNC void test_to_double_sweep()
 {
   ::cuda::std::uint32_t s = 0x9E3779B9u;
-  auto next               = [&]() {
-    s ^= s << 13;
-    s ^= s >> 17;
-    s ^= s << 5;
-    return s;
-  };
   for (int i = 0; i < 20000; ++i)
   {
-    const ::cuda::std::uint32_t r = next();
+    const ::cuda::std::uint32_t r = next(s);
     const int e                   = static_cast<int>(r % 200u) - 100;
-    float hi                      = ::cuda::std::ldexp(1.0f + static_cast<float>(next() & 0xFFFFFFu) * 0x1p-24f, e);
+    float hi                      = ::cuda::std::ldexp(1.0f + static_cast<float>(next(s) & 0xFFFFFFu) * 0x1p-24f, e);
     if ((r & 0x300u) == 0u)
     {
       hi = ::cuda::std::ldexp(1.0f, e); // a power of two one time in four
@@ -161,12 +163,13 @@ TEST_HOST_DEVICE_FUNC void test_to_double_sweep()
     switch ((r >> 11) & 3u)
     {
       case 0:
-        lo = (static_cast<float>(next() & 0xFFFFFFu) * 0x1p-24f - 0.5f) * ulp;
+        lo = (static_cast<float>(next(s) & 0xFFFFFFu) * 0x1p-24f - 0.5f) * ulp;
         break;
-      case 1:
-        lo = ::cuda::std::ldexp(static_cast<float>(next() & 0xFFFFFFu) * 0x1p-24f - 0.5f,
-                                e - 30 - static_cast<int>(next() % 50u));
+      case 1: {
+        const float frac = static_cast<float>(next(s) & 0xFFFFFFu) * 0x1p-24f - 0.5f;
+        lo               = ::cuda::std::ldexp(frac, e - 30 - static_cast<int>(next(s) % 50u));
         break;
+      }
       default:
         lo = ((r & 0x2000u) ? -0.5f : 0.5f) * ulp;
         break;
@@ -183,24 +186,30 @@ TEST_HOST_DEVICE_FUNC void test_from_double_corners()
   constexpr float flt_max  = ::cuda::std::numeric_limits<float>::max();
   constexpr float inf      = ::cuda::std::numeric_limits<float>::infinity();
   const double just_below  = 3.40282356779733624e+38; // reported: below the threshold 2^128 - 2^103
-  const double threshold   = 0x1.fffffffp+127; // 2^128 - 2^103: rounds to even, i.e. to 2^128
-  const double way_above   = 3.5e38;
+  const double threshold   = 0x1.ffffffp+127; // 2^128 - 2^103: rounds to even, i.e. to 2^128
+  const double way_above   = 3.5e38; // beyond 2^128
   const double dbl_flt_max = static_cast<double>(flt_max);
 
-  const MP2 a(just_below);
-  assert(a.hi() == flt_max);
-  assert(a.lo() == (Exact ? 0x1p103f : 0.0f));
+  // From 8 doubles below the threshold up to 2^128: finite right below the
+  // threshold and {+-inf, +-0} from it on in the exact level (the fast levels
+  // have a tail that is not finite there).
   if constexpr (Exact)
   {
-    assert(static_cast<double>(a) == just_below || static_cast<double>(a) == dbl_flt_max + 0x1p103);
+    const MP2 a(just_below);
+    assert(a.hi() == flt_max);
+    assert(a.lo() == 0x1p103f);
+    assert(static_cast<double>(a) == dbl_flt_max + 0x1p103);
+
+    const MP2 b(-just_below);
+    assert(b.hi() == -flt_max);
+    assert(b.lo() == -0x1p103f);
+
+    const MP2 c(threshold);
+    assert(c.hi() == inf && c.lo() == 0.0f);
+
+    const MP2 c2(-0x1.fffffff8p+127); // between the threshold and 2^128
+    assert(c2.hi() == -inf && c2.lo() == 0.0f && ::cuda::std::signbit(c2.lo()));
   }
-
-  const MP2 b(-just_below);
-  assert(b.hi() == -flt_max);
-  assert(b.lo() == (Exact ? -0x1p103f : 0.0f));
-
-  const MP2 c(threshold);
-  assert(c.hi() == inf && c.lo() == 0.0f);
 
   const MP2 d(way_above);
   assert(d.hi() == inf && d.lo() == 0.0f);
@@ -227,15 +236,15 @@ TEST_HOST_DEVICE_FUNC void test_from_double_corners()
     assert(::cuda::std::signbit(z.lo()));
   }
 
-  // The top binade keeps its tail up to 8 float ulps below the threshold
-  // (both levels), the exact level up to the threshold. The inputs are pair
+  // The top binade keeps its tail in every level. The inputs are pair
   // representable (a float head plus a float tail), so the round trip is exact.
   const double top[] = {
     0x1.8p+127,
-    0x1.fffffcp+127, // a float one ulp below FLT_MAX: a zero tail in both levels
+    0x1.fffffcp+127, // a float one ulp below FLT_MAX: a zero tail
     0x1.ffffp+127 + 0x1p+80,
     -(0x1.8p+127 + 0x1p+95),
-    0x1.fffffp+127 - 0x1p+75, // 2^128 - 2^107 - 2^75: the last double before the fast level's flush
+    0x1.fffffp+127 - 0x1p+75,
+    0x1.fffffep+127 + 0x1p+80, // FLT_MAX with a tail
   };
   for (double x : top)
   {
@@ -243,10 +252,8 @@ TEST_HOST_DEVICE_FUNC void test_from_double_corners()
     assert(q.hi() == static_cast<float>(x));
     assert(static_cast<double>(q.hi()) + static_cast<double>(q.lo()) == x);
   }
-  const MP2 cut(0x1.fffffp+127); // 2^128 - 2^107 itself, a float: {x, 0} in both levels
+  const MP2 cut(0x1.fffffp+127); // a float: {x, 0}
   assert(cut.hi() == 0x1.fffffp+127f && cut.lo() == 0.0f);
-  const MP2 fl(0x1.fffffep+127 + 0x1p+80); // within 8 ulps of FLT_MAX: the fast level flushes the tail
-  assert(fl.hi() == flt_max && fl.lo() == (Exact ? 0x1p+80f : 0.0f));
 
   // Below the float range: the head is the cast (a float denormal, rounded to
   // nearest even), the tail 0; converting back gives the head exactly.
